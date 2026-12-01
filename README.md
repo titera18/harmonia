@@ -91,7 +91,7 @@ point inwards, and `ArchitectureTests` fail the build if a layer reaches outward
 - **Zero-copy NumPy → C#.** The chromagram crosses the boundary as an `IPyBuffer` (a 2-D span
   over NumPy's memory) and is not serialised as JSON.
 - **Production basics:** per-IP rate limiting, upload size and extension limits, RFC 7807
-  problem details, OpenAPI with Scalar UI, liveness/readiness health checks (ready = Python
+  problem details, OpenAPI document from the built-in `Microsoft.AspNetCore.OpenApi` rendered with Swagger UI, liveness/readiness health checks (ready = Python
   loaded), and OpenTelemetry `ActivitySource` spans per Python stage.
 - **Tests at every layer:**
   - `pytest` checks the DSP against **synthetic audio with a known answer** (120 BPM, A minor, Am–Dm–E, slow ballads at 72/76 BPM).
@@ -154,7 +154,7 @@ both candidates are returned so clients can show "78 (or 152) BPM".
 ```bash
 dotnet run --project src/Harmonia.Api
 # first start: ~1–3 min to download Python + pip install librosa
-# then open http://localhost:5080/scalar
+# then open http://localhost:5080/swagger
 ```
 
 Or with Docker. The image provisions Python at build time, so containers start ready:

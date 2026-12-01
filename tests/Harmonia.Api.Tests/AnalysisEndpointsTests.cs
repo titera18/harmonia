@@ -154,6 +154,19 @@ public sealed class AnalysisEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Swagger_ui_is_served_and_root_redirects_to_it()
+    {
+        var client = _factory.CreateClient(new() { AllowAutoRedirect = false });
+
+        var root = await client.GetAsync("/");
+        Assert.Equal("/swagger", root.Headers.Location?.OriginalString);
+
+        var ui = await client.GetAsync("/swagger/index.html");
+        Assert.Equal(HttpStatusCode.OK, ui.StatusCode);
+        Assert.Contains("swagger-ui", await ui.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task Ready_health_check_passes_when_analyzer_is_ready()
     {
         var response = await _factory.CreateClient().GetAsync("/health/ready");
