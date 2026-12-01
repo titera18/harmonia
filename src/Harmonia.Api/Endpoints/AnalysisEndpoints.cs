@@ -1,12 +1,12 @@
 using System.Net.ServerSentEvents;
 using System.Runtime.CompilerServices;
-using Harmonia.Api.Analysis;
-using Harmonia.Api.Jobs;
-using Microsoft.AspNetCore.Http.HttpResults;
-using Microsoft.Extensions.Options;
+using Harmonia.Application.Contracts;
+using Harmonia.Application.UseCases;
+using Harmonia.Domain.Analyses;
 
 namespace Harmonia.Api.Endpoints;
 
+/// <summary>HTTP adapter: translates requests into use-case calls and results into HTTP responses.</summary>
 public static class AnalysisEndpoints
 {
     public const string UploadRateLimitPolicy = "uploads";
@@ -15,112 +15,71 @@ public static class AnalysisEndpoints
     {
         var group = app.MapGroup("/api/analyses").WithTags("Analyses");
 
-        group.MapPost("/", CreateAsync)
+        group.MapPost("/", SubmitAsync)
             .DisableAntiforgery()
             .RequireRateLimiting(UploadRateLimitPolicy)
             .WithName("CreateAnalysis")
             .WithSummary("Upload an audio file and queue it for analysis")
             .WithDescription("Accepts WAV, MP3, FLAC or OGG as multipart/form-data (field `file`). " +
-                             "Returns 202 with the job; follow `Location` or subscribe to `/events`.");
+                             "Returns 202 with the job; follow `Location` or subscribe to `/events`.")
+            .Produces<AnalysisView>(StatusCodes.Status202Accepted)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
+            .ProducesProblem(StatusCodes.Status415UnsupportedMediaType)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
-        group.MapGet("/{id:guid}", Get)
+        group.MapGet("/{id:guid}", GetAsync)
             .WithName("GetAnalysis")
-            .WithSummary("Get job status and, when finished, the full analysis");
+            .WithSummary("Get status and, when finished, the full analysis")
+            .Produces<AnalysisView>()
+            .ProducesProblem(StatusCodes.Status404NotFound);
 
-        group.MapGet("/{id:guid}/events", Events)
+        group.MapGet("/{id:guid}/events", WatchAsync)
             .WithName("StreamAnalysisEvents")
-            .WithSummary("Server-Sent Events stream of progress until the job finishes");
+            .WithSummary("Server-Sent Events stream of progress until the analysis finishes")
+            .ProducesProblem(StatusCodes.Status404NotFound);
 
-        group.MapDelete("/{id:guid}", Cancel)
+        group.MapDelete("/{id:guid}", CancelAsync)
             .WithName("CancelAnalysis")
-            .WithSummary("Cancel a queued or running job (takes effect at the next stage boundary)");
+            .WithSummary("Cancel a queued or running analysis (takes effect at the next stage boundary)")
+            .Produces<AnalysisView>(StatusCodes.Status202Accepted)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
         return app;
     }
 
-    internal static async Task<Results<AcceptedAtRoute<JobSnapshot>, ProblemHttpResult>> CreateAsync(
-        IFormFile file,
-        JobStore store,
-        IOptions<AnalysisOptions> options,
-        TimeProvider time,
-        CancellationToken cancellationToken)
+    private static async Task<IResult> SubmitAsync(IFormFile file, SubmitAnalysis useCase, CancellationToken cancellationToken)
     {
-        var opts = options.Value;
-        var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
-
-        if (file.Length == 0)
-            return Problem(StatusCodes.Status400BadRequest, "Empty file", "The uploaded file has no content.");
-
-        if (!opts.AllowedExtensions.Contains(extension))
-            return Problem(StatusCodes.Status415UnsupportedMediaType, "Unsupported format",
-                $"Allowed extensions: {string.Join(", ", opts.AllowedExtensions)}.");
-
-        if (file.Length > opts.MaxUploadMegabytes * 1024L * 1024L)
-            return Problem(StatusCodes.Status413PayloadTooLarge, "File too large",
-                $"Maximum size is {opts.MaxUploadMegabytes} MB.");
-
-        var id = Guid.CreateVersion7();
-        var directory = Directory.CreateDirectory(Path.Join(Path.GetTempPath(), "harmonia"));
-        // Never trust the client file name for the path; keep it only as metadata.
-        var path = Path.Join(directory.FullName, $"{id:N}{extension}");
-        await using (var target = File.Create(path))
-        {
-            await file.CopyToAsync(target, cancellationToken);
-        }
-
-        var job = new AnalysisJob(id, Path.GetFileName(file.FileName), path, time.GetUtcNow());
-        if (!store.TryEnqueue(job))
-        {
-            File.Delete(path);
-            return Problem(StatusCodes.Status503ServiceUnavailable, "Queue is full",
-                "Too many analyses in progress. Retry in a minute.");
-        }
-
-        return TypedResults.AcceptedAtRoute(job.Snapshot(), "GetAnalysis", new { id });
+        await using var content = file.OpenReadStream();
+        var result = await useCase.HandleAsync(new SubmitAnalysisCommand(file.FileName, file.Length, content), cancellationToken);
+        return result.ToHttpResult(view => TypedResults.AcceptedAtRoute(view, "GetAnalysis", new { id = view.Id }));
     }
 
-    internal static Results<Ok<JobSnapshot>, NotFound> Get(Guid id, JobStore store) =>
-        store.Find(id) is { } job ? TypedResults.Ok(job.Snapshot()) : TypedResults.NotFound();
+    private static async Task<IResult> GetAsync(Guid id, GetAnalysis useCase, CancellationToken cancellationToken) =>
+        (await useCase.HandleAsync(new AnalysisId(id), cancellationToken)).ToHttpResult(TypedResults.Ok);
 
-    internal static Results<ServerSentEventsResult<JobSnapshot>, NotFound> Events(
-        Guid id, JobStore store, CancellationToken cancellationToken)
+    private static async Task<IResult> CancelAsync(Guid id, CancelAnalysis useCase, CancellationToken cancellationToken) =>
+        (await useCase.HandleAsync(new AnalysisId(id), cancellationToken))
+            .ToHttpResult(view => TypedResults.Accepted((string?)null, view));
+
+    private static async Task<IResult> WatchAsync(Guid id, WatchAnalysis useCase, CancellationToken cancellationToken) =>
+        (await useCase.HandleAsync(new AnalysisId(id), cancellationToken))
+            .ToHttpResult(views => TypedResults.ServerSentEvents(ToSse(views, cancellationToken)));
+
+    private static async IAsyncEnumerable<SseItem<AnalysisView>> ToSse(
+        IAsyncEnumerable<AnalysisView> views, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        if (store.Find(id) is not { } job) return TypedResults.NotFound();
-        return TypedResults.ServerSentEvents(Stream(job, cancellationToken));
-
-        static async IAsyncEnumerable<SseItem<JobSnapshot>> Stream(
-            AnalysisJob job, [EnumeratorCancellation] CancellationToken cancellationToken)
+        await foreach (var view in views.WithCancellation(cancellationToken))
         {
-            var reader = job.Subscribe();
-            try
+            var eventType = view.Status switch
             {
-                await foreach (var snapshot in reader.ReadAllAsync(cancellationToken))
-                {
-                    var eventType = snapshot.Status switch
-                    {
-                        JobStatus.Succeeded => "completed",
-                        JobStatus.Failed => "failed",
-                        JobStatus.Canceled => "canceled",
-                        _ => "progress",
-                    };
-                    yield return new SseItem<JobSnapshot>(snapshot, eventType);
-                }
-            }
-            finally
-            {
-                job.Unsubscribe(reader);
-            }
+                nameof(AnalysisStatus.Succeeded) => "completed",
+                nameof(AnalysisStatus.Failed) => "failed",
+                nameof(AnalysisStatus.Canceled) => "canceled",
+                _ => "progress",
+            };
+            yield return new SseItem<AnalysisView>(view, eventType);
         }
     }
-
-    internal static Results<Accepted<JobSnapshot>, NotFound, Conflict<JobSnapshot>> Cancel(Guid id, JobStore store)
-    {
-        if (store.Find(id) is not { } job) return TypedResults.NotFound();
-        return job.RequestCancel()
-            ? TypedResults.Accepted((string?)null, job.Snapshot())
-            : TypedResults.Conflict(job.Snapshot());
-    }
-
-    private static ProblemHttpResult Problem(int status, string title, string detail) =>
-        TypedResults.Problem(statusCode: status, title: title, detail: detail);
 }

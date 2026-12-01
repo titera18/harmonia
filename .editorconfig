@@ -1,0 +1,40 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+indent_style = space
+indent_size = 4
+
+[*.{json,yml,yaml,props,csproj,slnx}]
+indent_size = 2
+
+[*.cs]
+# Analyzer rules turned off on purpose (everything else in "latest-recommended" is an error):
+
+# "Error" is the domain's name for an expected failure; VB interop is not a concern.
+dotnet_diagnostic.CA1716.severity = none
+# Result<T>.Success/Failure are the idiomatic factory methods for a result type.
+dotnet_diagnostic.CA1000.severity = none
+# ASP.NET Core apps have no SynchronizationContext; ConfigureAwait(false) is noise here.
+dotnet_diagnostic.CA2007.severity = none
+# Public types are part of the layer contracts consumed by the other projects.
+dotnet_diagnostic.CA1515.severity = none
+# Log volume is low (one line per job stage); LoggerMessage source generators are not worth the ceremony.
+dotnet_diagnostic.CA1848.severity = none
+dotnet_diagnostic.CA1873.severity = none
+# Messages are developer-facing (English) and not localised.
+dotnet_diagnostic.CA1303.severity = none
+# Arrays are exposed deliberately for chromagram rows (zero-copy friendly).
+dotnet_diagnostic.CA1819.severity = none
+
+[tests/**.cs]
+# xUnit test names use underscores for readability.
+dotnet_diagnostic.CA1707.severity = none
+# Test classes are discovered by reflection.
+dotnet_diagnostic.CA1812.severity = none
+# Tests own their HttpClient/factory lifetimes.
+dotnet_diagnostic.CA2000.severity = none
+dotnet_diagnostic.CA2234.severity = none
+dotnet_diagnostic.CA1861.severity = none

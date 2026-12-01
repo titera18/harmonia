@@ -1,19 +1,15 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Text.Json;
-using System.Text.Json.Serialization;
-using Harmonia.Api.Jobs;
+using Harmonia.Application.Abstractions;
+using Harmonia.Application.Contracts;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Harmonia.Api.Tests;
 
+/// <summary>End-to-end through HTTP → use cases → domain → in-memory adapters (Python faked).</summary>
 public sealed class AnalysisEndpointsTests : IDisposable
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
-    {
-        Converters = { new JsonStringEnumConverter() },
-    };
-
     private readonly HarmoniaFactory _factory = new();
 
     public void Dispose() => _factory.Dispose();
@@ -27,22 +23,28 @@ public sealed class AnalysisEndpointsTests : IDisposable
 
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         Assert.NotNull(response.Headers.Location);
-        var job = await WaitForTerminalAsync(client, response.Headers.Location!);
-        Assert.Equal(JobStatus.Succeeded, job.Status);
-        Assert.Equal(100, job.Progress);
-        Assert.Equal("song.wav", job.FileName);
-        Assert.Equal(120, job.Result!.Tempo.Bpm);
-        Assert.Equal("A minor", job.Result.Key.Label);
+        var view = await WaitForFinishedAsync(client, response.Headers.Location!);
+        Assert.Equal("Succeeded", view.Status);
+        Assert.Equal(100, view.Progress);
+        Assert.Equal("song.wav", view.FileName);
+        Assert.Equal(120, view.Result!.Tempo.Bpm);
+        Assert.Equal("A minor", view.Result.Key.Label);
+        Assert.Equal("profile", view.Result.Key.ModeSource);
+        Assert.Equal(["Am", "Dm", "E"], view.Result.Chords.Vocabulary); // computed by the domain
+        Assert.Equal("AB", view.Result.Structure.Form);
     }
 
     [Theory]
-    [InlineData("notes.txt", HttpStatusCode.UnsupportedMediaType)]
-    [InlineData("virus.exe", HttpStatusCode.UnsupportedMediaType)]
-    public async Task Rejects_unsupported_extensions(string fileName, HttpStatusCode expected)
+    [InlineData("notes.txt", HttpStatusCode.UnsupportedMediaType, "audio.unsupported_format")]
+    [InlineData("virus.exe", HttpStatusCode.UnsupportedMediaType, "audio.unsupported_format")]
+    public async Task Rejects_unsupported_extensions(string fileName, HttpStatusCode expected, string code)
     {
         var response = await _factory.CreateClient().PostAsync("/api/analyses", AudioForm(fileName));
+
         Assert.Equal(expected, response.StatusCode);
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        Assert.Equal(code, problem!.Title);
     }
 
     [Fact]
@@ -53,10 +55,11 @@ public sealed class AnalysisEndpointsTests : IDisposable
     }
 
     [Fact]
-    public async Task Unknown_job_is_404()
+    public async Task Unknown_analysis_is_404()
     {
         var client = _factory.CreateClient();
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/analyses/{Guid.NewGuid()}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/analyses/{Guid.NewGuid()}/events")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync($"/api/analyses/{Guid.NewGuid()}")).StatusCode);
     }
 
@@ -75,39 +78,55 @@ public sealed class AnalysisEndpointsTests : IDisposable
         var body = await response.Content.ReadAsStringAsync().WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.Contains("event: progress", body);
+        Assert.Contains("\"stage\":\"chords\"", body);
         Assert.Contains("event: completed", body);
+        Assert.Contains("\"status\":\"Succeeded\"", body);
         Assert.Contains("\"bpm\":120", body);
     }
 
     [Fact]
-    public async Task Delete_cancels_a_running_job()
+    public async Task Delete_cancels_a_running_analysis()
     {
         _factory.Analyzer.Gate = new TaskCompletionSource(); // never released
         var client = _factory.CreateClient();
         var created = await CreateAsync(client);
-        await WaitForStatusAsync(client, created.Id, JobStatus.Running);
+        await WaitForStatusAsync(client, created.Id, "Running");
 
         var cancel = await client.DeleteAsync($"/api/analyses/{created.Id}");
         Assert.Equal(HttpStatusCode.Accepted, cancel.StatusCode);
 
-        var job = await WaitForTerminalAsync(client, new Uri($"/api/analyses/{created.Id}", UriKind.Relative));
-        Assert.Equal(JobStatus.Canceled, job.Status);
+        var view = await WaitForFinishedAsync(client, new Uri($"/api/analyses/{created.Id}", UriKind.Relative));
+        Assert.Equal("Canceled", view.Status);
+        Assert.Equal("Canceled by client.", view.Error);
 
-        // A finished job cannot be canceled again.
+        // A finished analysis cannot be canceled again.
         Assert.Equal(HttpStatusCode.Conflict, (await client.DeleteAsync($"/api/analyses/{created.Id}")).StatusCode);
     }
 
     [Fact]
-    public async Task Python_errors_mark_the_job_failed()
+    public async Task Unreadable_audio_fails_with_the_reason()
+    {
+        _factory.Analyzer.Failure = new AudioAnalysisException("audio is empty or shorter than 1 second");
+        var client = _factory.CreateClient();
+        var created = await CreateAsync(client);
+
+        var view = await WaitForFinishedAsync(client, new Uri($"/api/analyses/{created.Id}", UriKind.Relative));
+
+        Assert.Equal("Failed", view.Status);
+        Assert.Equal("Could not analyse audio: audio is empty or shorter than 1 second", view.Error);
+    }
+
+    [Fact]
+    public async Task Unexpected_errors_fail_without_leaking_details()
     {
         _factory.Analyzer.Failure = new InvalidOperationException("boom");
         var client = _factory.CreateClient();
         var created = await CreateAsync(client);
 
-        var job = await WaitForTerminalAsync(client, new Uri($"/api/analyses/{created.Id}", UriKind.Relative));
+        var view = await WaitForFinishedAsync(client, new Uri($"/api/analyses/{created.Id}", UriKind.Relative));
 
-        Assert.Equal(JobStatus.Failed, job.Status);
-        Assert.DoesNotContain("boom", job.Error); // internal details are not leaked
+        Assert.Equal("Failed", view.Status);
+        Assert.DoesNotContain("boom", view.Error);
     }
 
     [Fact]
@@ -118,8 +137,8 @@ public sealed class AnalysisEndpointsTests : IDisposable
         var client = _factory.CreateClient();
 
         var first = await CreateAsync(client);
-        await WaitForStatusAsync(client, first.Id, JobStatus.Running); // worker holds job 1
-        await CreateAsync(client);                                     // job 2 fills the queue
+        await WaitForStatusAsync(client, first.Id, "Running"); // worker holds analysis 1
+        await CreateAsync(client);                             // analysis 2 fills the queue
 
         var third = await client.PostAsync("/api/analyses", AudioForm("c.wav"));
 
@@ -148,27 +167,27 @@ public sealed class AnalysisEndpointsTests : IDisposable
         return new MultipartFormDataContent { { file, "file", fileName } };
     }
 
-    private static async Task<JobSnapshot> CreateAsync(HttpClient client)
+    private static async Task<AnalysisView> CreateAsync(HttpClient client)
     {
         var response = await client.PostAsync("/api/analyses", AudioForm("a.wav"));
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<JobSnapshot>(Json))!;
+        return (await response.Content.ReadFromJsonAsync<AnalysisView>())!;
     }
 
-    private static Task<JobSnapshot> WaitForTerminalAsync(HttpClient client, Uri location) =>
-        PollAsync(client, location, j => j.Status is JobStatus.Succeeded or JobStatus.Failed or JobStatus.Canceled);
+    private static Task<AnalysisView> WaitForFinishedAsync(HttpClient client, Uri location) =>
+        PollAsync(client, location, v => v.IsFinished);
 
-    private static Task<JobSnapshot> WaitForStatusAsync(HttpClient client, Guid id, JobStatus status) =>
-        PollAsync(client, new Uri($"/api/analyses/{id}", UriKind.Relative), j => j.Status == status);
+    private static Task<AnalysisView> WaitForStatusAsync(HttpClient client, Guid id, string status) =>
+        PollAsync(client, new Uri($"/api/analyses/{id}", UriKind.Relative), v => v.Status == status);
 
-    private static async Task<JobSnapshot> PollAsync(HttpClient client, Uri location, Func<JobSnapshot, bool> done)
+    private static async Task<AnalysisView> PollAsync(HttpClient client, Uri location, Func<AnalysisView, bool> done)
     {
         var deadline = DateTime.UtcNow.AddSeconds(10);
         while (true)
         {
-            var job = (await client.GetFromJsonAsync<JobSnapshot>(location, Json))!;
-            if (done(job)) return job;
-            if (DateTime.UtcNow > deadline) throw new TimeoutException($"Job stuck in {job.Status}");
+            var view = (await client.GetFromJsonAsync<AnalysisView>(location))!;
+            if (done(view)) return view;
+            if (DateTime.UtcNow > deadline) throw new TimeoutException($"Analysis stuck in {view.Status}");
             await Task.Delay(25);
         }
     }

@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The domain has no package or project dependencies by design. -->
+  <PropertyGroup>
+    <RootNamespace>Harmonia.Domain</RootNamespace>
+  </PropertyGroup>
+
+</Project>

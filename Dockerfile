@@ -3,6 +3,11 @@
 # ---- build -------------------------------------------------------------------
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
+# Restore first (cached layer): solution-level props + every project file.
+COPY Directory.Build.props Directory.Packages.props .editorconfig ./
+COPY src/Harmonia.Domain/Harmonia.Domain.csproj src/Harmonia.Domain/
+COPY src/Harmonia.Application/Harmonia.Application.csproj src/Harmonia.Application/
+COPY src/Harmonia.Infrastructure/Harmonia.Infrastructure.csproj src/Harmonia.Infrastructure/
 COPY src/Harmonia.Api/Harmonia.Api.csproj src/Harmonia.Api/
 RUN dotnet restore src/Harmonia.Api/Harmonia.Api.csproj
 COPY src/ src/
@@ -12,7 +17,6 @@ RUN dotnet publish src/Harmonia.Api/Harmonia.Api.csproj -c Release -o /app --no-
 # --warmup downloads the standalone CPython used by CSnakes, creates the venv and
 # pip-installs librosa, so containers start ready instead of installing at boot.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS python
-# libsndfile is bundled with the soundfile wheel; ffmpeg is not needed for wav/flac/ogg/mp3.
 WORKDIR /app
 COPY --from=build /app .
 ENV HOME=/home/app

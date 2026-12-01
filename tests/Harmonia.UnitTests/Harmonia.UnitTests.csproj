@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Harmonia.Domain\Harmonia.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Harmonia.Application\Harmonia.Application.csproj" />
+    <ProjectReference Include="..\..\src\Harmonia.Infrastructure\Harmonia.Infrastructure.csproj" />  </ItemGroup>
+
+</Project>

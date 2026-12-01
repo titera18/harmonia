@@ -1,8 +1,17 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Harmonia.Domain/Harmonia.Domain.csproj" />
+    <Project Path="src/Harmonia.Application/Harmonia.Application.csproj" />
+    <Project Path="src/Harmonia.Infrastructure/Harmonia.Infrastructure.csproj" />
     <Project Path="src/Harmonia.Api/Harmonia.Api.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Harmonia.UnitTests/Harmonia.UnitTests.csproj" />
     <Project Path="tests/Harmonia.Api.Tests/Harmonia.Api.Tests.csproj" />
+  </Folder>
+  <Folder Name="/solution/">
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path=".editorconfig" />
   </Folder>
 </Solution>

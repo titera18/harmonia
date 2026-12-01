@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Harmonia.Infrastructure</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CSnakes.Runtime" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+  </ItemGroup>
+
+  <!-- CSnakes reads the type hints in these files and generates typed C# wrappers (IAnalyzer). -->
+  <ItemGroup>
+    <AdditionalFiles Include="python\*.py" SourceItemType="Python" KeepMetadata="SourceItemType" />
+    <None Include="python\*.py;python\requirements.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Harmonia.Application\Harmonia.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Harmonia.UnitTests" />
+  </ItemGroup>
+
+</Project>

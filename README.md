@@ -32,9 +32,50 @@ GET /api/analyses/{id}/events  → progress … progress … completed
 | **Summary** | Loudness, dynamic range, spectral centroid (brightness) |
 | **Chromagram** | 12×N float32 matrix passed **zero-copy** via the Python buffer protocol, ready for a heatmap |
 
+## Architecture
+
+The code follows **Domain-Driven Design** with a clean (hexagonal) architecture. Dependencies
+point inwards, and `ArchitectureTests` fail the build if a layer reaches outwards.
+
+```
+┌──────────────────────── Harmonia.Api (HTTP adapter, composition root) ───────────────────────┐
+│  Minimal API endpoints · Result → RFC 7807 · SSE · rate limiting · OpenAPI · health checks   │
+└──────────────────────────────────────────────┬───────────────────────────────────────────────┘
+┌──────────────── Harmonia.Infrastructure (adapters) ─────┐      │
+│ PythonMusicAnalyzer ── CSnakes ──▶ python/analyzer.py   │      │
+│ PythonReportMapper  (anti-corruption layer)             │      │
+│ InMemoryAnalysisRepository · ChannelAnalysisBacklog     │      │
+│ TempFileAudioStorage · AnalysisUpdatesBroadcaster       │      │
+│ AnalysisWorker · RetentionWorker (hosted services)      │      │
+└────────────────────────────┬────────────────────────────┘      │
+                 implements ports │                              │ calls use cases
+┌────────────────────────────▼───── Harmonia.Application ────────▼─────────────────────────────┐
+│ Use cases: SubmitAnalysis · RunAnalysis · GetAnalysis · WatchAnalysis · CancelAnalysis ·     │
+│            PurgeExpiredAnalyses                                                              │
+│ Ports: IMusicAnalyzer · IAudioStorage · IAnalysisBacklog · IAnalysisCancellation ·           │
+│        IDomainEventPublisher · IAnalysisUpdates        Read model: AnalysisView              │
+└──────────────────────────────────────────────┬───────────────────────────────────────────────┘
+┌──────────────────────────────────────────────▼──── Harmonia.Domain (no dependencies) ────────┐
+│ Analyses: Analysis (aggregate root) · AnalysisId · AudioFile · AnalysisStage · events ·      │
+│           IAnalysisRepository · AnalysisErrors                                               │
+│ Music:    Tempo · MusicalKey · Chord · ChordProgression · SongStructure · Chromagram ·       │
+│           PitchClass · TimeRange · MusicReport                                               │
+└──────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+| Concept | Where it lives and why |
+|---|---|
+| **Aggregate `Analysis`** | Owns the lifecycle state machine (`Queued → Running → Succeeded/Failed/Canceled`). Stages can't go backwards, progress never drops, finished analyses are immutable, and each transition raises a **domain event**. State is one immutable record swapped atomically, so readers on other threads always see a consistent snapshot. |
+| **Single writer** | Only the worker (`RunAnalysis`) mutates an analysis. `DELETE` just *requests* cancellation through `IAnalysisCancellation`, and the worker records it. That avoids locks and race conditions on the aggregate. |
+| **Music value objects** | `Chord`, `MusicalKey`, `Tempo`… carry the rules of the music domain: a tempo is 20–300 BPM, a chromagram has exactly 12 rows, an *ambiguous* key can't claim more than 50% confidence. The **chord vocabulary** (most-played chords) is computed by the domain, not by Python. |
+| **Anti-corruption layer** | `PythonReportMapper` translates `analyzer.py`'s JSON into domain objects and enforces the invariants on the way in. `PythonInvocationException` is translated into the port's `AudioAnalysisException`, so no CSnakes type leaks out of Infrastructure. |
+| **Domain events → SSE** | Use cases save the aggregate, then publish its events. `AnalysisUpdatesBroadcaster` turns them into live `AnalysisView`s for Server-Sent Events subscribers. |
+| **Result instead of exceptions** | Expected failures (bad upload, not found, queue full) are `Result<T>` with an `ErrorKind`, mapped to HTTP status codes at the edge. Exceptions are reserved for bugs and broken invariants. |
+| **Swappable adapters** | Moving to Redis or a database, blob storage, or a sidecar Python service means writing a new adapter for a port. Domain and use cases stay untouched. |
+
 ## The interesting engineering bits
 
-- **Python in-process with CSnakes.** `python/analyzer.py` is plain Python with type hints.
+- **Python in-process with CSnakes.** `src/Harmonia.Infrastructure/python/analyzer.py` is plain Python with type hints.
   CSnakes' source generator turns it into an `IAnalyzer` C# interface, and the first run
   downloads a standalone CPython, creates a venv and installs `requirements.txt`.
 - **The GIL is respected, not fought.** Each Python call runs on a worker via `Task.Run`, never
@@ -52,9 +93,12 @@ GET /api/analyses/{id}/events  → progress … progress … completed
 - **Production basics:** per-IP rate limiting, upload size and extension limits, RFC 7807
   problem details, OpenAPI with Scalar UI, liveness/readiness health checks (ready = Python
   loaded), and OpenTelemetry `ActivitySource` spans per Python stage.
-- **Tests on both sides.** `pytest` checks the DSP against **synthetic audio with a known
-  answer** (120 BPM, A minor, Am–Dm–E). xUnit plus `WebApplicationFactory` tests the API with
-  Python replaced by a fake, so .NET CI doesn't need librosa.
+- **Tests at every layer:**
+  - `pytest` checks the DSP against **synthetic audio with a known answer** (120 BPM, A minor, Am–Dm–E, slow ballads at 72/76 BPM).
+  - Unit tests cover the aggregate's state machine, the music invariants, the use cases (with fakes) and the Python contract (anti-corruption layer).
+  - Architecture tests enforce the dependency rule.
+  - `WebApplicationFactory` tests run the whole stack over HTTP with only Python faked, so .NET CI doesn't need librosa.
+- **Strict build.** Central package management, nullable reference types, `TreatWarningsAsErrors` and the `latest-recommended` analyzers. Every rule that is switched off has its reason written in `.editorconfig`.
 
 ## Real-world check: Pearl Jam, "Black"
 
@@ -162,17 +206,17 @@ Example result (trimmed):
 |---|---|---|
 | `Analysis__MaxUploadMegabytes` | 30 | Request body limit |
 | `Analysis__MaxAudioSeconds` | 600 | Only the first N seconds are analysed |
-| `Analysis__WorkerCount` | 1 | Parallel jobs (see the GIL note above) |
+| `Analysis__WorkerCount` | 1 | Parallel analyses (see the GIL note above) |
 | `Analysis__QueueCapacity` | 20 | Beyond this, `503` |
-| `Analysis__JobTimeoutSeconds` | 300 | Checked between stages |
-| `Analysis__JobRetentionMinutes` | 60 | Finished jobs are evicted after this |
+| `Analysis__TimeoutSeconds` | 300 | Checked between stages |
+| `Analysis__RetentionMinutes` | 60 | Finished analyses are evicted after this |
 | `RateLimit__UploadsPerMinute` | 10 | Per client IP |
 
 ## Tests
 
 ```bash
-dotnet test Harmonia.slnx                       # API (no Python needed)
-pip install -r src/Harmonia.Api/python/requirements.txt pytest
+dotnet test Harmonia.slnx                       # unit, architecture and API tests (no Python needed)
+pip install -r src/Harmonia.Infrastructure/python/requirements.txt pytest
 pytest tests/python                             # DSP against synthetic audio
 ```
 
@@ -182,7 +226,7 @@ pytest tests/python                             # DSP against synthetic audio
 - Key detection can confuse relative keys (C major vs A minor) and modal-mixture songs (E vs Em); the top alternatives and `modeSource` are returned for that reason.
 - Half/double-tempo correction is a heuristic. Songs in 6/8 or with half-time drum feels can still be reported at the other tempo level, which is why `candidates` is part of the response.
 - The "chorus" flag is a heuristic (repeated and louder than the median section), not ground truth.
-- Jobs live in memory. For horizontal scaling, move `JobStore` to Redis and the files to blob storage.
+- Analyses live in memory (`InMemoryAnalysisRepository`). For horizontal scaling, implement `IAnalysisRepository` on Redis or a database and `IAudioStorage` on blob storage; the domain and use cases do not change.
 
 ## License
 

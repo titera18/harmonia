@@ -1,42 +1,30 @@
 using System.Threading.RateLimiting;
-using CSnakes.Runtime;
-using Harmonia.Api.Analysis;
+using Harmonia.Api;
 using Harmonia.Api.Endpoints;
-using Harmonia.Api.Jobs;
+using Harmonia.Application;
+using Harmonia.Application.Abstractions;
+using Harmonia.Infrastructure;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Http.Features;
-using Microsoft.Extensions.Options;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// ---- Options ---------------------------------------------------------------
+// ---- Composition root --------------------------------------------------------
 builder.Services.AddOptions<AnalysisOptions>()
     .Bind(builder.Configuration.GetSection(AnalysisOptions.SectionName))
     .ValidateDataAnnotations()
     .ValidateOnStart();
 
-var maxUploadBytes = builder.Configuration.GetValue($"{AnalysisOptions.SectionName}:MaxUploadMegabytes", 30) * 1024L * 1024L;
-builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = maxUploadBytes + 64 * 1024);
-builder.Services.Configure<FormOptions>(f => f.MultipartBodyLengthLimit = maxUploadBytes);
-
-// ---- Python (CSnakes) ------------------------------------------------------
-// Downloads a standalone CPython on first run, creates a venv and installs
-// python/requirements.txt. In Docker this happens at build time (see --warmup).
-var pythonHome = Path.Join(AppContext.BaseDirectory, "python");
 builder.Services
-    .WithPython()
-    .WithHome(pythonHome)
-    .FromRedistributable("3.12")
-    .WithVirtualEnvironment(builder.Configuration["Python:VirtualEnvironment"] ?? Path.Join(pythonHome, ".venv"))
-    .WithPipInstaller();
+    .AddHarmoniaApplication()
+    .AddHarmoniaInfrastructure(builder.Configuration["Python:VirtualEnvironment"]);
 
-// ---- Application services --------------------------------------------------
-builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddSingleton<JobStore>();
-builder.Services.AddSingleton<IMusicAnalyzer, PythonMusicAnalyzer>();
-builder.Services.AddHostedService<AnalysisWorker>();
-builder.Services.AddHostedService<JobCleanupService>();
+// ---- HTTP concerns -----------------------------------------------------------
+var uploadLimit = builder.Configuration.GetSection(AnalysisOptions.SectionName).Get<AnalysisOptions>()?.MaxUploadBytes
+                  ?? new AnalysisOptions().MaxUploadBytes;
+builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = uploadLimit + 64 * 1024);
+builder.Services.Configure<FormOptions>(f => f.MultipartBodyLengthLimit = uploadLimit);
 
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi(o => o.AddDocumentTransformer((doc, _, _) =>
@@ -47,7 +35,7 @@ builder.Services.AddOpenApi(o => o.AddDocumentTransformer((doc, _, _) =>
 }));
 
 builder.Services.AddHealthChecks()
-    .AddCheck<PythonHealthCheck>("python", tags: ["ready"]);
+    .AddCheck<AnalyzerHealthCheck>("analyzer", tags: ["ready"]);
 
 builder.Services.AddRateLimiter(o =>
 {
@@ -86,6 +74,6 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = c => c
 
 app.MapAnalysisEndpoints();
 
-app.Run();
+await app.RunAsync();
 
 public partial class Program;

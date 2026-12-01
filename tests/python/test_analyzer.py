@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src" / "Harmonia.Api" / "python"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src" / "Harmonia.Infrastructure" / "python"))
 import analyzer  # noqa: E402
 
 SR = analyzer.SAMPLE_RATE
