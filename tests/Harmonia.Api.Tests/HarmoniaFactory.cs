@@ -53,11 +53,11 @@ public sealed class FakeAnalyzer : IMusicAnalyzer
 
     public static readonly AnalysisResult Sample = new(
         new SummaryResult(16, 22050, -18.5, 12.3, 1800, 0.05),
-        new TempoResult(120, 0.9, 32, [0.5, 1.0]),
-        new KeyResult("A", "minor", "A minor", 0.88, 0.6,
+        new TempoResult(120, 120, null, [new TempoCandidate(60, 0.3), new TempoCandidate(120, 0.7)], 0.9, 32, [0.5, 1.0]),
+        new KeyResult("A", "minor", "A minor", 0.88, 0.6, "profile",
             [new KeyAlternative("C major", 0.71)],
             new Dictionary<string, double> { ["A"] = 1.0 }),
-        new ChordsResult(["Am", "Dm", "E"], [new ChordSegment("Am", 0, 2, 0.8)]),
+        new ChordsResult("beat", ["Am", "Dm", "E"], [new ChordSegment("Am", 0, 2, 0.8)]),
         new StructureResult("AB", [new Section("A", 0, 8, 0.7, false, false), new Section("B", 8, 16, 1, false, false)]),
         new Chromagram(["C"], [[0.1f, 0.2f]]));
 }

@@ -38,9 +38,10 @@ internal sealed class PythonMusicAnalyzer(
         try
         {
             await Stage("decoding", 5, () => py.Load(jobId, audioPath, opts.MaxAudioSeconds));
+            // Order matters: chords use the beat grid, key uses the chords to settle major/minor.
             var tempo = await JsonStage<TempoResult>("tempo", 35, () => py.Tempo(jobId));
-            var key = await JsonStage<KeyResult>("key", 45, () => py.Key(jobId));
-            var chords = await JsonStage<ChordsResult>("chords", 55, () => py.Chords(jobId));
+            var chords = await JsonStage<ChordsResult>("chords", 45, () => py.Chords(jobId));
+            var key = await JsonStage<KeyResult>("key", 55, () => py.Key(jobId));
             var structure = await JsonStage<StructureResult>("structure", 75, () => py.Structure(jobId));
             var summary = await JsonStage<SummaryResult>("summary", 90, () => py.Summary(jobId));
             var chroma = await Stage("chromagram", 95, () => ReadChromagram(py, jobId, opts.ChromagramMaxColumns));

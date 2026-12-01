@@ -25,9 +25,9 @@ GET /api/analyses/{id}/events  → progress … progress … completed
 
 | Feature | Technique |
 |---|---|
-| **Tempo / beats** | Onset envelope from the percussive component (HPSS), dynamic-programming beat tracker |
-| **Key** | Krumhansl–Schmuckler: chroma profile correlated against 24 rotated major/minor key profiles |
-| **Chords** | 24 triad templates + "no chord", softmax observations, **Viterbi** smoothing |
+| **Tempo / beats** | Onset envelope from the percussive component (HPSS), dynamic-programming beat tracker, plus **half/double-tempo correction** (see below) |
+| **Key** | Krumhansl–Schmuckler: chroma profile correlated against 24 rotated major/minor key profiles. Same-tonic major/minor ties are settled by which tonic triad the chord track actually plays longer |
+| **Chords** | One decision **per beat**: beat-synchronous chroma vs 24 triad templates + "no chord", softmax observations, **Viterbi** smoothing |
 | **Structure** | Beat-synchronous chroma + MFCC, agglomerative segmentation, sections grouped by similarity (`A B A C B`) with a heuristic chorus flag |
 | **Summary** | Loudness, dynamic range, spectral centroid (brightness) |
 | **Chromagram** | 12×N float32 matrix passed **zero-copy** via the Python buffer protocol, ready for a heatmap |
@@ -55,6 +55,30 @@ GET /api/analyses/{id}/events  → progress … progress … completed
 - **Tests on both sides.** `pytest` checks the DSP against **synthetic audio with a known
   answer** (120 BPM, A minor, Am–Dm–E). xUnit plus `WebApplicationFactory` tests the API with
   Python replaced by a fake, so .NET CI doesn't need librosa.
+
+## Real-world check: Pearl Jam, "Black"
+
+A slow ballad is a good stress test. The first version of the pipeline got three
+things wrong, which are now fixed or reported honestly:
+
+| | v1 | now |
+|---|---|---|
+| Tempo | **152 BPM**, double time: the tracker's 120 BPM prior locks onto the double pulse | **78 BPM**. The onset autocorrelation at 76 vs 152 is almost equal (0.70 vs 0.72), and there are fewer than 0.8 onsets per beat at 152, so the tempo is halved |
+| Chords | **246 segments**, flickering between chords and "no chord" on every strum decay | **81 segments**, one decision per beat. The verse's E–A alternation and the C–Em–D sections come out cleanly |
+| Key | E minor at 79% confidence | E minor, with **E major as first alternative and confidence capped at 35%** (`modeSource: "ambiguous"`): the song plays E and Em for about the same time (62 s vs 55 s) |
+| Structure | Quiet intro (13% energy), climax around 2:50–5:07 (93%), fade-out | unchanged |
+
+Analysis of the 5:45 track takes about 25 s on a laptop CPU.
+
+### How the half/double-tempo correction works
+
+The tempo is halved only when **two independent cues agree**:
+
+1. **Periodicity.** The onset autocorrelation at `bpm/2` is at least 90% as strong as at `bpm`, so the slower pulse is just as plausible.
+2. **Density.** There are fewer than 0.8 note onsets per beat, so most "beats" would fall on silence, which is unlikely for the real pulse.
+
+Doubling uses the mirror rule. The beats are then re-tracked around the corrected tempo, and
+both candidates are returned so clients can show "78 (or 152) BPM".
 
 ## Run it
 
@@ -97,10 +121,11 @@ Example result (trimmed):
 ```json
 {
   "summary":   { "durationSeconds": 214.3, "meanLoudnessDb": -14.2, "brightnessHz": 2210.5 },
-  "tempo":     { "bpm": 123.0, "confidence": 0.71, "beatCount": 437 },
-  "key":       { "label": "A minor", "confidence": 0.64,
+  "tempo":     { "bpm": 78.3, "rawBpm": 152.0, "octaveCorrection": "halved: sparse onsets and …",
+                 "candidates": [{ "bpm": 76, "strength": 0.70 }, { "bpm": 152, "strength": 0.72 }] },
+  "key":       { "label": "A minor", "confidence": 0.64, "modeSource": "profile",
                  "alternatives": [{ "label": "C major", "correlation": 0.79 }] },
-  "chords":    { "vocabulary": ["Am", "F", "C", "G"],
+  "chords":    { "resolution": "beat", "vocabulary": ["Am", "F", "C", "G"],
                  "segments": [{ "chord": "Am", "start": 0.51, "end": 2.46, "confidence": 0.83 }] },
   "structure": { "form": "ABACBB",
                  "sections": [{ "label": "A", "start": 0, "end": 31.2, "likelyChorus": false }] },
@@ -131,7 +156,8 @@ pytest tests/python                             # DSP against synthetic audio
 ## Limitations
 
 - Chord recognition covers major and minor triads only (no 7ths or inversions). Expect around 60–75% frame accuracy on real pop music.
-- Key detection can confuse relative keys (C major vs A minor); the top alternatives are returned for that reason.
+- Key detection can confuse relative keys (C major vs A minor) and modal-mixture songs (E vs Em); the top alternatives and `modeSource` are returned for that reason.
+- Half/double-tempo correction is a heuristic. Songs in 6/8 or with half-time drum feels can still be reported at the other tempo level, which is why `candidates` is part of the response.
 - The "chorus" flag is a heuristic (repeated and louder than the median section), not ground truth.
 - Jobs live in memory. For horizontal scaling, move `JobStore` to Redis and the files to blob storage.
 

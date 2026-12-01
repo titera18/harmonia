@@ -1,6 +1,17 @@
 namespace Harmonia.Api.Analysis;
 
-public sealed record TempoResult(double Bpm, double Confidence, int BeatCount, IReadOnlyList<double> Beats);
+public sealed record TempoCandidate(double Bpm, double Strength);
+
+/// <param name="RawBpm">What the beat tracker reported before half/double-tempo correction.</param>
+/// <param name="OctaveCorrection">Why the tempo was halved or doubled; null when untouched.</param>
+public sealed record TempoResult(
+    double Bpm,
+    double RawBpm,
+    string? OctaveCorrection,
+    IReadOnlyList<TempoCandidate> Candidates,
+    double Confidence,
+    int BeatCount,
+    IReadOnlyList<double> Beats);
 
 public sealed record KeyAlternative(string Label, double Correlation);
 
@@ -10,12 +21,16 @@ public sealed record KeyResult(
     string Label,
     double Correlation,
     double Confidence,
+    // "profile" (chroma correlation), "tonicChord" (major/minor settled by the chord track)
+    // or "ambiguous" (both tonic triads played about equally; confidence is capped).
+    string ModeSource,
     IReadOnlyList<KeyAlternative> Alternatives,
     IReadOnlyDictionary<string, double> PitchClassProfile);
 
 public sealed record ChordSegment(string Chord, double Start, double End, double Confidence);
 
-public sealed record ChordsResult(IReadOnlyList<string> Vocabulary, IReadOnlyList<ChordSegment> Segments);
+/// <param name="Resolution">"beat" when chords were decided per beat, "frame" as a fallback.</param>
+public sealed record ChordsResult(string Resolution, IReadOnlyList<string> Vocabulary, IReadOnlyList<ChordSegment> Segments);
 
 public sealed record Section(
     string Label,
