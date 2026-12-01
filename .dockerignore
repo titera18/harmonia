@@ -1,0 +1,7 @@
+**/bin/
+**/obj/
+**/.venv/
+.venv-py/
+tests/
+.git/
+*.md
