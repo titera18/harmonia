@@ -21,8 +21,8 @@ public static class AnalysisEndpoints
             .WithName("CreateAnalysis")
             .WithSummary("Upload an audio file and queue it for analysis")
             .WithDescription("Accepts WAV, MP3, FLAC or OGG as multipart/form-data (field `file`). " +
-                             "Returns 202 with the job; follow `Location` or subscribe to `/events`.")
-            .Produces<AnalysisView>(StatusCodes.Status202Accepted)
+                             "Returns 201 Created with the analysis; follow `Location` or subscribe to `/events`.")
+            .Produces<AnalysisView>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
             .ProducesProblem(StatusCodes.Status415UnsupportedMediaType)
@@ -42,7 +42,7 @@ public static class AnalysisEndpoints
         group.MapDelete("/{id:guid}", CancelAsync)
             .WithName("CancelAnalysis")
             .WithSummary("Cancel a queued or running analysis (takes effect at the next stage boundary)")
-            .Produces<AnalysisView>(StatusCodes.Status202Accepted)
+            .Produces<AnalysisView>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
@@ -53,7 +53,7 @@ public static class AnalysisEndpoints
     {
         await using var content = file.OpenReadStream();
         var result = await useCase.HandleAsync(new SubmitAnalysisCommand(file.FileName, file.Length, content), cancellationToken);
-        return result.ToHttpResult(view => TypedResults.AcceptedAtRoute(view, "GetAnalysis", new { id = view.Id }));
+        return result.ToHttpResult(view => TypedResults.CreatedAtRoute(view, "GetAnalysis", new { id = view.Id }));
     }
 
     private static async Task<IResult> GetAsync(Guid id, GetAnalysis useCase, CancellationToken cancellationToken) =>
@@ -61,7 +61,7 @@ public static class AnalysisEndpoints
 
     private static async Task<IResult> CancelAsync(Guid id, CancelAnalysis useCase, CancellationToken cancellationToken) =>
         (await useCase.HandleAsync(new AnalysisId(id), cancellationToken))
-            .ToHttpResult(view => TypedResults.Accepted((string?)null, view));
+            .ToHttpResult(TypedResults.Ok);
 
     private static async Task<IResult> WatchAsync(Guid id, WatchAnalysis useCase, CancellationToken cancellationToken) =>
         (await useCase.HandleAsync(new AnalysisId(id), cancellationToken))

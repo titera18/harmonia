@@ -21,7 +21,7 @@ public sealed class AnalysisEndpointsTests : IDisposable
 
         var response = await client.PostAsync("/api/analyses", AudioForm("song.wav"));
 
-        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         Assert.NotNull(response.Headers.Location);
         var view = await WaitForFinishedAsync(client, response.Headers.Location!);
         Assert.Equal("Succeeded", view.Status);
@@ -93,7 +93,7 @@ public sealed class AnalysisEndpointsTests : IDisposable
         await WaitForStatusAsync(client, created.Id, "Running");
 
         var cancel = await client.DeleteAsync($"/api/analyses/{created.Id}");
-        Assert.Equal(HttpStatusCode.Accepted, cancel.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, cancel.StatusCode);
 
         var view = await WaitForFinishedAsync(client, new Uri($"/api/analyses/{created.Id}", UriKind.Relative));
         Assert.Equal("Canceled", view.Status);
@@ -183,7 +183,7 @@ public sealed class AnalysisEndpointsTests : IDisposable
     private static async Task<AnalysisView> CreateAsync(HttpClient client)
     {
         var response = await client.PostAsync("/api/analyses", AudioForm("a.wav"));
-        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<AnalysisView>())!;
     }
 

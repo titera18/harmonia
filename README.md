@@ -11,7 +11,7 @@ generated at build time from Python type hints.
 ```
 POST /api/analyses  (song.mp3)
         │
-        ▼  202 Accepted + Location
+        ▼  201 Created + Location
 ┌──────────────┐   bounded    ┌──────────────────────┐  CSnakes   ┌────────────────────┐
 │ Minimal API  │──Channel<T>─▶│ AnalysisWorker (N)   │──────────▶│ analyzer.py        │
 │ upload/limit │              │ progress·timeout·    │  in-proc  │ librosa + NumPy    │
@@ -169,7 +169,7 @@ docker run -p 8080:8080 harmonia
 ```bash
 # 1. Upload
 curl -F "file=@song.mp3" http://localhost:5080/api/analyses
-# → 202 {"id":"0193…","status":"Queued",…}
+# → 201 {"id":"0193…","status":"Queued",…}
 
 # 2. Watch progress live
 curl -N http://localhost:5080/api/analyses/{id}/events
