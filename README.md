@@ -58,17 +58,40 @@ GET /api/analyses/{id}/events  → progress … progress … completed
 
 ## Real-world check: Pearl Jam, "Black"
 
-A slow ballad is a good stress test. The first version of the pipeline got three
-things wrong, which are now fixed or reported honestly:
+A slow ballad is a good stress test. The first version of the pipeline got two
+things wrong, and both are now fixed:
 
 | | v1 | now |
 |---|---|---|
 | Tempo | **152 BPM**, double time: the tracker's 120 BPM prior locks onto the double pulse | **78 BPM**. The onset autocorrelation at 76 vs 152 is almost equal (0.70 vs 0.72), and there are fewer than 0.8 onsets per beat at 152, so the tempo is halved |
-| Chords | **246 segments**, flickering between chords and "no chord" on every strum decay | **81 segments**, one decision per beat. The verse's E–A alternation and the C–Em–D sections come out cleanly |
-| Key | E minor at 79% confidence | E minor, with **E major as first alternative and confidence capped at 35%** (`modeSource: "ambiguous"`): the song plays E and Em for about the same time (62 s vs 55 s) |
+| Chords | **246 segments**, flickering between chords and "no chord" on every strum decay | **81 segments**, one decision per beat |
+| Key | E minor ✅ (matches the published chart) | E minor ✅, now flagged `modeSource: "ambiguous"` with E major as first alternative, because the verses are in E major (E–A2) while the rest is in Em (62 s of E vs 55 s of Em) |
 | Structure | Quiet intro (13% energy), climax around 2:50–5:07 (93%), fade-out | unchanged |
 
 Analysis of the 5:45 track takes about 25 s on a laptop CPU.
+
+### Compared with a published chord chart
+
+The song uses five chords: **E, A2, C, Em, D**, with the key given as **Em**. The five chords
+the API detects most are exactly these (A2 is reported as `A`, since only major and minor
+triads are modelled), and they cover **94% of the non-silent time**.
+
+| Section | Chart | API (approx. time) | |
+|---|---|---|---|
+| Intro | E A2 | A G# D A D A, then E A (0:00–0:30) | ❌ first ~20 s wrong |
+| Verses 1–2 | E A2 | E A E A E A (0:30–1:00) | ✅ |
+| Pre-chorus | C Em | C Em C Em (~1:00) | ✅ |
+| Chorus | D C Em | Em D C Em D C (~1:30) | ✅ |
+| Verse 3 | E A2 | E A E (~2:00) | ✅ |
+| Pre-chorus + chorus 2 | C Em / D C Em | C Em D C Em D (~2:30) | ✅ |
+| Bridge | D C D C Em | D C D C (~3:00) | ✅ |
+| Outro solo | D C Em, repeated | D C Em (3:30–5:45), with some Bm/G/E | ⚠️ noise from the solo |
+
+The outro noise has a visible cause in the chart itself: the solo phrases hammer the open
+high E string and B/G notes, which leak into the chroma and pull single beats towards Bm, G or E.
+Structure-wise, verse 3 is correctly labelled as a repeat of the earlier verses (`B`) and the
+second pre-chorus as a repeat of the first. The final chorus and the whole outro are merged
+into one long section.
 
 ### How the half/double-tempo correction works
 
