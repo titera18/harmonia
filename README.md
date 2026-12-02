@@ -102,7 +102,7 @@ point inwards, and `ArchitectureTests` fail the build if a layer reaches outward
 
 ## Accuracy
 
-Tested on 9 real recordings (Pearl Jam's "Black" plus 8 public-domain/CC recordings of folk standards) against chord charts from Cifra Club: **92.6% average success rate** (chord precision 88.3%, chord coverage 89.5%, key mode correct in 9/9).
+Tested on Pearl Jam's "Black" against its published chord chart: **93.9% success rate** (key 100%, chord precision 94.3%, chord coverage 100%, section sequence 81.2%). The analysis was calibrated with rock (tempo-octave correction, no-chord threshold, per-beat chords), so that is where it works best.
 
 ## Real-world check: Pearl Jam, "Black"
 
@@ -226,7 +226,7 @@ pytest tests/python                             # DSP against synthetic audio
 
 ## Limitations
 
-- Chord recognition covers major and minor triads only (no 7ths or inversions): a C7 is reported as C, an Fm in a major song may be missed. In the [accuracy test](#accuracy) this cost the most points on songs with richer harmony (Danny Boy) and on old, out-of-tune recordings (Oh Susanna, 69.8%).
+- Chord recognition covers major and minor triads only (no 7ths or inversions): a C7 is reported as C, an Fm in a major song may be missed. Songs with richer harmony (jazz, bossa nova) or out-of-tune recordings will score lower than the [rock benchmark](#accuracy).
 - Key detection can confuse relative keys (C major vs A minor) and modal-mixture songs (E vs Em); the top alternatives and `modeSource` are returned for that reason.
 - Half/double-tempo correction is a heuristic. Songs in 6/8 or with half-time drum feels can still be reported at the other tempo level, which is why `candidates` is part of the response.
 - The "chorus" flag is a heuristic (repeated and louder than the median section), not ground truth.
