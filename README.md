@@ -1,12 +1,12 @@
-# 🎵 Harmonia: Music Analysis API
+# 🎵 Harmonia: API de Análise Musical
 
-Upload a song, get back its **BPM, key, chord progression and song structure**.
+Envie uma música e receba o **BPM, o tom, a progressão de acordes e a estrutura** dela.
 
-An **ASP.NET Core (.NET 10)** API that runs **[librosa](https://librosa.org)** (Python's
-reference library for music information retrieval, with no .NET equivalent)
-**in-process** through **[CSnakes](https://github.com/tonybaloney/CSnakes)**. There is no
-Python microservice, no HTTP hop and no subprocess: C# calls typed wrappers that are
-generated at build time from Python type hints.
+Uma API **ASP.NET Core (.NET 10)** que roda o **[librosa](https://librosa.org)** (a biblioteca
+Python de referência para extração de informação musical, sem equivalente em .NET)
+**no mesmo processo**, via **[CSnakes](https://github.com/tonybaloney/CSnakes)**. Não há
+microsserviço Python, chamada HTTP nem subprocesso: o C# chama wrappers tipados que são
+gerados na compilação a partir das type hints do Python.
 
 ```
 POST /api/analyses  (song.mp3)
@@ -21,21 +21,21 @@ POST /api/analyses  (song.mp3)
 GET /api/analyses/{id}/events  → progress … progress … completed
 ```
 
-## What it detects
+## O que ela detecta
 
-| Feature | Technique |
+| Recurso | Técnica |
 |---|---|
-| **Tempo / beats** | Onset envelope from the percussive component (HPSS), dynamic-programming beat tracker, plus **half/double-tempo correction** (see below) |
-| **Key** | Krumhansl–Schmuckler: chroma profile correlated against 24 rotated major/minor key profiles. Same-tonic major/minor ties are settled by which tonic triad the chord track actually plays longer |
-| **Chords** | One decision **per beat**: beat-synchronous chroma vs 24 triad templates + "no chord", softmax observations, **Viterbi** smoothing |
-| **Structure** | Beat-synchronous chroma + MFCC, agglomerative segmentation, sections grouped by similarity (`A B A C B`) with a heuristic chorus flag |
-| **Summary** | Loudness, dynamic range, spectral centroid (brightness) |
-| **Chromagram** | 12×N float32 matrix passed **zero-copy** via the Python buffer protocol, ready for a heatmap |
+| **Andamento / batidas** | Envelope de onsets da parte percussiva (HPSS), beat tracker por programação dinâmica e **correção de metade/dobro do andamento** (veja abaixo) |
+| **Tom** | Krumhansl–Schmuckler: perfil de chroma correlacionado com 24 perfis de tons maiores/menores. Empates entre maior e menor com a mesma tônica são decididos por qual acorde de tônica soa por mais tempo |
+| **Acordes** | Uma decisão **por batida**: chroma sincronizado com as batidas contra 24 templates de tríades + "sem acorde", observações com softmax e suavização por **Viterbi** |
+| **Estrutura** | Chroma + MFCC sincronizados com as batidas, segmentação aglomerativa e seções agrupadas por similaridade (`A B A C B`), com uma marcação heurística de refrão |
+| **Resumo** | Volume, faixa dinâmica, centroide espectral (brilho) |
+| **Cromagrama** | Matriz float32 12×N passada **sem cópia** pelo buffer protocol do Python, pronta para um heatmap |
 
-## Architecture
+## Arquitetura
 
-The code follows **Domain-Driven Design** with a clean (hexagonal) architecture. Dependencies
-point inwards, and `ArchitectureTests` fail the build if a layer reaches outwards.
+O código segue **Domain-Driven Design** com arquitetura limpa (hexagonal). As dependências
+apontam para dentro, e os `ArchitectureTests` quebram o build se uma camada apontar para fora.
 
 ```
 ┌──────────────────────── Harmonia.Api (HTTP adapter, composition root) ───────────────────────┐
@@ -63,131 +63,131 @@ point inwards, and `ArchitectureTests` fail the build if a layer reaches outward
 └──────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-| Concept | Where it lives and why |
+| Conceito | Onde fica e por quê |
 |---|---|
-| **Aggregate `Analysis`** | Owns the lifecycle state machine (`Queued → Running → Succeeded/Failed/Canceled`). Stages can't go backwards, progress never drops, finished analyses are immutable, and each transition raises a **domain event**. State is one immutable record swapped atomically, so readers on other threads always see a consistent snapshot. |
-| **Single writer** | Only the worker (`RunAnalysis`) mutates an analysis. `DELETE` just *requests* cancellation through `IAnalysisCancellation`, and the worker records it. That avoids locks and race conditions on the aggregate. |
-| **Music value objects** | `Chord`, `MusicalKey`, `Tempo`… carry the rules of the music domain: a tempo is 20–300 BPM, a chromagram has exactly 12 rows, an *ambiguous* key can't claim more than 50% confidence. The **chord vocabulary** (most-played chords) is computed by the domain, not by Python. |
-| **Anti-corruption layer** | `PythonReportMapper` translates `analyzer.py`'s JSON into domain objects and enforces the invariants on the way in. `PythonInvocationException` is translated into the port's `AudioAnalysisException`, so no CSnakes type leaks out of Infrastructure. |
-| **Domain events → SSE** | Use cases save the aggregate, then publish its events. `AnalysisUpdatesBroadcaster` turns them into live `AnalysisView`s for Server-Sent Events subscribers. |
-| **Result instead of exceptions** | Expected failures (bad upload, not found, queue full) are `Result<T>` with an `ErrorKind`, mapped to HTTP status codes at the edge. Exceptions are reserved for bugs and broken invariants. |
-| **Swappable adapters** | Moving to Redis or a database, blob storage, or a sidecar Python service means writing a new adapter for a port. Domain and use cases stay untouched. |
+| **Agregado `Analysis`** | Controla a máquina de estados do ciclo de vida (`Queued → Running → Succeeded/Failed/Canceled`). As etapas não voltam, o progresso nunca diminui, análises finalizadas são imutáveis e cada transição gera um **evento de domínio**. O estado é um único record imutável trocado de forma atômica, então leitores em outras threads sempre veem um retrato consistente. |
+| **Escritor único** | Só o worker (`RunAnalysis`) altera uma análise. O `DELETE` apenas *pede* o cancelamento via `IAnalysisCancellation`, e o worker o registra. Isso evita locks e condições de corrida no agregado. |
+| **Value objects musicais** | `Chord`, `MusicalKey`, `Tempo`… carregam as regras do domínio musical: um andamento vai de 20 a 300 BPM, um cromagrama tem exatamente 12 linhas, um tom *ambíguo* não pode ter mais de 50% de confiança. O **vocabulário de acordes** (os mais tocados) é calculado pelo domínio, não pelo Python. |
+| **Camada anticorrupção** | O `PythonReportMapper` traduz o JSON do `analyzer.py` em objetos de domínio e valida as invariantes na entrada. A `PythonInvocationException` vira a `AudioAnalysisException` da porta, então nenhum tipo do CSnakes vaza da Infrastructure. |
+| **Eventos de domínio → SSE** | Os casos de uso salvam o agregado e depois publicam os eventos. O `AnalysisUpdatesBroadcaster` os transforma em `AnalysisView`s ao vivo para quem assina o Server-Sent Events. |
+| **Result em vez de exceções** | Falhas esperadas (upload inválido, não encontrado, fila cheia) são `Result<T>` com um `ErrorKind`, mapeado para status HTTP na borda. Exceções ficam para bugs e invariantes quebradas. |
+| **Adaptadores substituíveis** | Trocar por Redis ou banco de dados, blob storage ou um serviço Python separado é só escrever um novo adaptador para a porta. Domínio e casos de uso não mudam. |
 
-## The interesting engineering bits
+## Os pontos de engenharia interessantes
 
-- **Python in-process with CSnakes.** `src/Harmonia.Infrastructure/python/analyzer.py` is plain Python with type hints.
-  CSnakes' source generator turns it into an `IAnalyzer` C# interface, and the first run
-  downloads a standalone CPython, creates a venv and installs `requirements.txt`.
-- **The GIL is respected, not fought.** Each Python call runs on a worker via `Task.Run`, never
-  on a request thread. `WorkerCount` defaults to 1, because extra workers mostly add memory
-  while the GIL serialises the work.
-- **Async job pipeline.** A bounded `Channel<T>` returns **503** when full instead of queueing
-  forever. Jobs have a timeout and a retention TTL, and temp files are always deleted.
-- **Live progress over SSE**, using .NET 10's `TypedResults.ServerSentEvents`. Slow clients drop
-  intermediate ticks (`DropOldest`) and never block the worker.
-- **Honest cancellation.** A running Python call cannot be interrupted safely, so the pipeline is
-  split into stages and `DELETE` takes effect at the next stage boundary. The cached audio is
-  freed in a `finally` block on the Python side.
-- **Zero-copy NumPy → C#.** The chromagram crosses the boundary as an `IPyBuffer` (a 2-D span
-  over NumPy's memory) and is not serialised as JSON.
-- **Production basics:** per-IP rate limiting, upload size and extension limits, RFC 7807
-  problem details, OpenAPI document from the built-in `Microsoft.AspNetCore.OpenApi` rendered with Swagger UI, liveness/readiness health checks (ready = Python
-  loaded), and OpenTelemetry `ActivitySource` spans per Python stage.
-- **Tests at every layer:**
-  - `pytest` checks the DSP against **synthetic audio with a known answer** (120 BPM, A minor, Am–Dm–E, slow ballads at 72/76 BPM).
-  - Unit tests cover the aggregate's state machine, the music invariants, the use cases (with fakes) and the Python contract (anti-corruption layer).
-  - Architecture tests enforce the dependency rule.
-  - `WebApplicationFactory` tests run the whole stack over HTTP with only Python faked, so .NET CI doesn't need librosa.
-- **Strict build.** Central package management, nullable reference types, `TreatWarningsAsErrors` and the `latest-recommended` analyzers. Every rule that is switched off has its reason written in `.editorconfig`.
+- **Python no mesmo processo com CSnakes.** `src/Harmonia.Infrastructure/python/analyzer.py` é Python comum com type hints.
+  O source generator do CSnakes transforma o arquivo numa interface C# `IAnalyzer`, e a primeira execução
+  baixa um CPython standalone, cria um venv e instala o `requirements.txt`.
+- **O GIL é respeitado, não combatido.** Cada chamada Python roda num worker via `Task.Run`, nunca
+  na thread da requisição. O `WorkerCount` padrão é 1, porque workers extras basicamente gastam mais memória
+  enquanto o GIL serializa o trabalho.
+- **Pipeline assíncrono de jobs.** Um `Channel<T>` limitado devolve **503** quando cheio, em vez de enfileirar
+  para sempre. Os jobs têm timeout e tempo de retenção, e os arquivos temporários são sempre apagados.
+- **Progresso ao vivo via SSE**, usando o `TypedResults.ServerSentEvents` do .NET 10. Clientes lentos perdem
+  atualizações intermediárias (`DropOldest`) e nunca travam o worker.
+- **Cancelamento honesto.** Uma chamada Python em andamento não pode ser interrompida com segurança, então o pipeline é
+  dividido em etapas e o `DELETE` vale a partir da próxima etapa. O áudio em cache é
+  liberado num bloco `finally` do lado Python.
+- **NumPy → C# sem cópia.** O cromagrama atravessa a fronteira como um `IPyBuffer` (um span 2-D
+  sobre a memória do NumPy) e não é serializado em JSON.
+- **O básico de produção:** rate limiting por IP, limites de tamanho e extensão do upload, problem details
+  RFC 7807, documento OpenAPI do `Microsoft.AspNetCore.OpenApi` nativo exibido com Swagger UI, health checks de liveness/readiness (ready = Python
+  carregado) e spans OpenTelemetry (`ActivitySource`) por etapa Python.
+- **Testes em todas as camadas:**
+  - O `pytest` testa o processamento de sinal com **áudio sintético de resposta conhecida** (120 BPM, Lá menor, Am–Dm–E, baladas lentas a 72/76 BPM).
+  - Testes unitários cobrem a máquina de estados do agregado, as invariantes musicais, os casos de uso (com fakes) e o contrato com o Python (camada anticorrupção).
+  - Testes de arquitetura garantem a regra de dependências.
+  - Testes com `WebApplicationFactory` rodam a stack inteira via HTTP com só o Python simulado, então o CI do .NET não precisa do librosa.
+- **Build rigoroso.** Gerenciamento central de pacotes, nullable reference types, `TreatWarningsAsErrors` e os analisadores `latest-recommended`. Toda regra desligada tem o motivo escrito no `.editorconfig`.
 
-## Accuracy
+## Taxa de acerto
 
-Tested on Pearl Jam's "Black" against its published chord chart: **93.9% success rate** (key 100%, chord precision 94.3%, chord coverage 100%, section sequence 81.2%). The analysis was calibrated with rock (tempo-octave correction, no-chord threshold, per-beat chords), so that is where it works best.
+Testada com "Black", do Pearl Jam, comparando com a cifra publicada: **93,9% de acerto** (tom 100%, precisão dos acordes 94,3%, cobertura dos acordes 100%, sequência das seções 81,2%). A análise foi calibrada com rock (correção de metade/dobro do andamento, limiar de "sem acorde", acordes por batida), então é onde ela funciona melhor.
 
-## Real-world check: Pearl Jam, "Black"
+## Teste real: Pearl Jam, "Black"
 
-A slow ballad is a good stress test. The first version of the pipeline got two
-things wrong, and both are now fixed:
+Uma balada lenta é um bom teste de estresse. A primeira versão do pipeline errou duas
+coisas, e as duas já foram corrigidas:
 
-| | v1 | now |
+| | v1 | agora |
 |---|---|---|
-| Tempo | **152 BPM**, double time: the tracker's 120 BPM prior locks onto the double pulse | **78 BPM**. The onset autocorrelation at 76 vs 152 is almost equal (0.70 vs 0.72), and there are fewer than 0.8 onsets per beat at 152, so the tempo is halved |
-| Chords | **246 segments**, flickering between chords and "no chord" on every strum decay | **81 segments**, one decision per beat |
-| Key | E minor ✅ (matches the published chart) | E minor ✅, now flagged `modeSource: "ambiguous"` with E major as first alternative, because the verses are in E major (E–A2) while the rest is in Em (62 s of E vs 55 s of Em) |
-| Structure | Quiet intro (13% energy), climax around 2:50–5:07 (93%), fade-out | unchanged |
+| Andamento | **152 BPM**, o dobro: o tracker, que parte de 120 BPM, prende no pulso dobrado | **78 BPM**. A autocorrelação dos onsets em 76 e 152 é quase igual (0,70 vs 0,72), e há menos de 0,8 onset por batida em 152, então o andamento é dividido por dois |
+| Acordes | **246 segmentos**, alternando entre acorde e "sem acorde" a cada fim de batida no violão | **81 segmentos**, uma decisão por batida |
+| Tom | Mi menor ✅ (bate com a cifra publicada) | Mi menor ✅, agora marcado como `modeSource: "ambiguous"` com Mi maior como primeira alternativa, porque as estrofes estão em Mi maior (E–A2) e o resto em Em (62 s de E contra 55 s de Em) |
+| Estrutura | Intro baixa (13% de energia), clímax por volta de 2:50–5:07 (93%), fade-out | igual |
 
-Analysis of the 5:45 track takes about 25 s on a laptop CPU.
+A análise da faixa de 5:45 leva cerca de 25 s na CPU de um notebook.
 
-### Compared with a published chord chart
+### Comparação com a cifra publicada
 
-The song uses five chords: **E, A2, C, Em, D**, with the key given as **Em**. The five chords
-the API detects most are exactly these (A2 is reported as `A`, since only major and minor
-triads are modelled), and they cover **94% of the non-silent time**.
+A música usa cinco acordes: **E, A2, C, Em, D**, com tom **Em**. Os cinco acordes
+que a API mais detecta são exatamente esses (A2 aparece como `A`, já que só tríades maiores
+e menores são modeladas), e eles cobrem **94% do tempo com som**.
 
-| Section | Chart | API (approx. time) | |
+| Seção | Cifra | API (tempo aprox.) | |
 |---|---|---|---|
-| Intro | E A2 | A G# D A D A, then E A (0:00–0:30) | ❌ first ~20 s wrong |
-| Verses 1–2 | E A2 | E A E A E A (0:30–1:00) | ✅ |
-| Pre-chorus | C Em | C Em C Em (~1:00) | ✅ |
-| Chorus | D C Em | Em D C Em D C (~1:30) | ✅ |
-| Verse 3 | E A2 | E A E (~2:00) | ✅ |
-| Pre-chorus + chorus 2 | C Em / D C Em | C Em D C Em D (~2:30) | ✅ |
-| Bridge | D C D C Em | D C D C (~3:00) | ✅ |
-| Outro solo | D C Em, repeated | D C Em (3:30–5:45), with some Bm/G/E | ⚠️ noise from the solo |
+| Intro | E A2 | A G# D A D A, depois E A (0:00–0:30) | ❌ primeiros ~20 s errados |
+| Estrofes 1–2 | E A2 | E A E A E A (0:30–1:00) | ✅ |
+| Pré-refrão | C Em | C Em C Em (~1:00) | ✅ |
+| Refrão | D C Em | Em D C Em D C (~1:30) | ✅ |
+| Estrofe 3 | E A2 | E A E (~2:00) | ✅ |
+| Pré-refrão + refrão 2 | C Em / D C Em | C Em D C Em D (~2:30) | ✅ |
+| Ponte | D C D C Em | D C D C (~3:00) | ✅ |
+| Solo final | D C Em, repetido | D C Em (3:30–5:45), com alguns Bm/G/E | ⚠️ ruído do solo |
 
-The outro noise has a visible cause in the chart itself: the solo phrases hammer the open
-high E string and B/G notes, which leak into the chroma and pull single beats towards Bm, G or E.
-Structure-wise, verse 3 is correctly labelled as a repeat of the earlier verses (`B`) and the
-second pre-chorus as a repeat of the first. The final chorus and the whole outro are merged
-into one long section.
+O ruído no final tem uma causa visível na própria cifra: as frases do solo insistem na corda
+Mi aguda solta e nas notas Si/Sol, que vazam para o chroma e puxam batidas isoladas para Bm, G ou E.
+Na estrutura, a estrofe 3 é corretamente marcada como repetição das anteriores (`B`) e o
+segundo pré-refrão como repetição do primeiro. O último refrão e todo o final são juntados
+numa única seção longa.
 
-### How the half/double-tempo correction works
+### Como funciona a correção de metade/dobro do andamento
 
-The tempo is halved only when **two independent cues agree**:
+O andamento só é dividido por dois quando **dois sinais independentes concordam**:
 
-1. **Periodicity.** The onset autocorrelation at `bpm/2` is at least 90% as strong as at `bpm`, so the slower pulse is just as plausible.
-2. **Density.** There are fewer than 0.8 note onsets per beat, so most "beats" would fall on silence, which is unlikely for the real pulse.
+1. **Periodicidade.** A autocorrelação dos onsets em `bpm/2` tem pelo menos 90% da força da autocorrelação em `bpm`, então o pulso mais lento é igualmente plausível.
+2. **Densidade.** Há menos de 0,8 onset de nota por batida, então a maioria das "batidas" cairia em silêncio, o que é improvável para o pulso real.
 
-Doubling uses the mirror rule. The beats are then re-tracked around the corrected tempo, and
-both candidates are returned so clients can show "78 (or 152) BPM".
+Para dobrar, vale a regra espelhada. Depois as batidas são rastreadas de novo em torno do andamento corrigido, e
+os dois candidatos são devolvidos para o cliente poder mostrar "78 (ou 152) BPM".
 
-## Run it
+## Como rodar
 
-**Requirements:** .NET 10 SDK. Python is downloaded automatically by CSnakes.
+**Requisitos:** .NET 10 SDK. O Python é baixado automaticamente pelo CSnakes.
 
 ```bash
 dotnet run --project src/Harmonia.Api
-# first start: ~1–3 min to download Python + pip install librosa
-# then open http://localhost:5080/swagger
+# primeira execução: ~1–3 min para baixar o Python e instalar o librosa
+# depois abra http://localhost:5080/swagger
 ```
 
-Or with Docker. The image provisions Python at build time, so containers start ready:
+Ou com Docker. A imagem instala o Python durante o build, então os containers já sobem prontos:
 
 ```bash
 docker build -t harmonia .
 docker run -p 8080:8080 harmonia
 ```
 
-## Use it
+## Como usar
 
 ```bash
-# 1. Upload
+# 1. Enviar
 curl -F "file=@song.mp3" http://localhost:5080/api/analyses
 # → 201 {"id":"0193…","status":"Queued",…}
 
-# 2. Watch progress live
+# 2. Acompanhar o progresso ao vivo
 curl -N http://localhost:5080/api/analyses/{id}/events
 # event: progress   data: {"status":"Running","stage":"chords","progress":55,…}
 # event: completed  data: {"status":"Succeeded","result":{…}}
 
-# 3. Or poll
+# 3. Ou consultar
 curl http://localhost:5080/api/analyses/{id}
 
-# Cancel
+# Cancelar
 curl -X DELETE http://localhost:5080/api/analyses/{id}
 ```
 
-Example result (trimmed):
+Exemplo de resultado (resumido):
 
 ```json
 {
@@ -204,34 +204,34 @@ Example result (trimmed):
 }
 ```
 
-## Configuration (`appsettings.json` / env vars)
+## Configuração (`appsettings.json` / variáveis de ambiente)
 
-| Key | Default | |
+| Chave | Padrão | |
 |---|---|---|
-| `Analysis__MaxUploadMegabytes` | 30 | Request body limit |
-| `Analysis__MaxAudioSeconds` | 600 | Only the first N seconds are analysed |
-| `Analysis__WorkerCount` | 1 | Parallel analyses (see the GIL note above) |
-| `Analysis__QueueCapacity` | 20 | Beyond this, `503` |
-| `Analysis__TimeoutSeconds` | 300 | Checked between stages |
-| `Analysis__RetentionMinutes` | 60 | Finished analyses are evicted after this |
-| `RateLimit__UploadsPerMinute` | 10 | Per client IP |
+| `Analysis__MaxUploadMegabytes` | 30 | Limite do corpo da requisição |
+| `Analysis__MaxAudioSeconds` | 600 | Só os primeiros N segundos são analisados |
+| `Analysis__WorkerCount` | 1 | Análises em paralelo (veja a nota sobre o GIL acima) |
+| `Analysis__QueueCapacity` | 20 | Acima disso, `503` |
+| `Analysis__TimeoutSeconds` | 300 | Verificado entre as etapas |
+| `Analysis__RetentionMinutes` | 60 | Análises finalizadas são removidas depois desse tempo |
+| `RateLimit__UploadsPerMinute` | 10 | Por IP do cliente |
 
-## Tests
+## Testes
 
 ```bash
-dotnet test Harmonia.slnx                       # unit, architecture and API tests (no Python needed)
+dotnet test Harmonia.slnx                       # testes unitários, de arquitetura e da API (sem Python)
 pip install -r src/Harmonia.Infrastructure/python/requirements.txt pytest
-pytest tests/python                             # DSP against synthetic audio
+pytest tests/python                             # processamento de sinal com áudio sintético
 ```
 
-## Limitations
+## Limitações
 
-- Chord recognition covers major and minor triads only (no 7ths or inversions): a C7 is reported as C, an Fm in a major song may be missed. Songs with richer harmony (jazz, bossa nova) or out-of-tune recordings will score lower than the [rock benchmark](#accuracy).
-- Key detection can confuse relative keys (C major vs A minor) and modal-mixture songs (E vs Em); the top alternatives and `modeSource` are returned for that reason.
-- Half/double-tempo correction is a heuristic. Songs in 6/8 or with half-time drum feels can still be reported at the other tempo level, which is why `candidates` is part of the response.
-- The "chorus" flag is a heuristic (repeated and louder than the median section), not ground truth.
-- Analyses live in memory (`InMemoryAnalysisRepository`). For horizontal scaling, implement `IAnalysisRepository` on Redis or a database and `IAudioStorage` on blob storage; the domain and use cases do not change.
+- O reconhecimento de acordes cobre só tríades maiores e menores (sem sétimas nem inversões): um C7 aparece como C, e um Fm numa música em tom maior pode passar despercebido. Músicas com harmonia mais rica (jazz, bossa nova) ou gravações desafinadas devem ter nota menor que a do [teste com rock](#taxa-de-acerto).
+- A detecção de tom pode confundir tons relativos (Dó maior e Lá menor) e músicas que misturam modos (E e Em); por isso a resposta traz as principais alternativas e o `modeSource`.
+- A correção de metade/dobro do andamento é uma heurística. Músicas em 6/8 ou com bateria em half-time ainda podem sair no outro nível de andamento, e por isso `candidates` faz parte da resposta.
+- A marcação de "refrão" é uma heurística (seção repetida e mais alta que a mediana), não uma verdade absoluta.
+- As análises ficam em memória (`InMemoryAnalysisRepository`). Para escalar horizontalmente, implemente `IAnalysisRepository` com Redis ou banco de dados e `IAudioStorage` com blob storage; o domínio e os casos de uso não mudam.
 
-## License
+## Licença
 
 MIT
